@@ -413,10 +413,10 @@ fn apply_cell_constraints(d: &Document, lay: Ref, mut cw: f32, mut ch: f32, scal
         let min = vec2(d, c, "MinSize", [0.0, 0.0]);
         let max = vec2(d, c, "MaxSize", [f32::INFINITY, f32::INFINITY]);
         if min[0] <= max[0] {
-            cw = cw.clamp(min[0] * scale, max[0] * scale);
+            cw = cw.clamp(constraint_bound(min[0], scale), constraint_bound(max[0], scale));
         }
         if min[1] <= max[1] {
-            ch = ch.clamp(min[1] * scale, max[1] * scale);
+            ch = ch.clamp(constraint_bound(min[1], scale), constraint_bound(max[1], scale));
         }
     }
     if let Some(c) = child_of_class(d, lay, "UIAspectRatioConstraint") {
@@ -1860,7 +1860,7 @@ impl<M: AutoText> Sizer<'_, M> {
             let min = vec2(d, c, "MinSize", [0.0, 0.0]);
             let max = vec2(d, c, "MaxSize", [f32::INFINITY, f32::INFINITY]);
             if min[1] <= max[1] {
-                base = base.clamp(min[1] * scale, max[1] * scale);
+                base = base.clamp(constraint_bound(min[1], scale), constraint_bound(max[1], scale));
             }
         }
         let c = self.content_size_in(r, egui::vec2(width, base), scale, 2, depth, width);
@@ -1900,10 +1900,10 @@ impl<M: AutoText> Sizer<'_, M> {
             let min = vec2(d, c, "MinSize", [0.0, 0.0]);
             let max = vec2(d, c, "MaxSize", [f32::INFINITY, f32::INFINITY]);
             if min[0] <= max[0] {
-                size.x = size.x.clamp(min[0] * scale, max[0] * scale);
+                size.x = size.x.clamp(constraint_bound(min[0], scale), constraint_bound(max[0], scale));
             }
             if min[1] <= max[1] {
-                size.y = size.y.clamp(min[1] * scale, max[1] * scale);
+                size.y = size.y.clamp(constraint_bound(min[1], scale), constraint_bound(max[1], scale));
             }
         }
         if let Some(c) = child_of_class(d, r, "UIAspectRatioConstraint") {
@@ -4351,6 +4351,38 @@ mod layout_tests {
             assert_eq!(b(auto_sc).size, [150.0, 80.0]);
             assert_eq!(b(inside).pos, [30.0, 20.0]);
             assert_eq!(b(inside).size, [40.0, 20.0]);
+        });
+        out.textures_delta.clear();
+    }
+
+    /// A UIScale of 0 (a GUI tweened in from nothing) over a UISizeConstraint
+    /// left at its infinite MaxSize: infinity × 0 is NaN, which `clamp`
+    /// panicked on (issue #43). Everything under it is 0 × 0.
+    #[test]
+    fn size_constraint_under_zero_uiscale() {
+        let mut doc = Document::new_place();
+        let root = doc.dom.root_ref();
+        let page = doc.dom.insert(root, InstanceBuilder::new("Frame"));
+        let popup = doc.dom.insert(page, InstanceBuilder::new("Frame")
+            .with_property("Size", UDim2::new(UDim::new(0.0, 100), UDim::new(0.0, 60))));
+        doc.dom.insert(popup, InstanceBuilder::new("UIScale").with_property("Scale", 0.0f32));
+        let inner = doc.dom.insert(popup, InstanceBuilder::new("Frame")
+            .with_property("Size", UDim2::new(UDim::new(0.0, 80), UDim::new(0.0, 40))));
+        doc.dom.insert(inner, InstanceBuilder::new("UISizeConstraint")
+            .with_property("MinSize", Vector2::new(10.0, 10.0)));
+        let ctx = egui::Context::default();
+        let mut gui = Gui::default();
+        let cam = Camera::default();
+        let mut store = AssetStore::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(200.0, 120.0));
+        let mut input = DrawIn { render_state: None, doc: &doc, cam: &cam, rect, store: &mut store, doc_dir: None, playing: false, fixed_step: true, roots: Default::default() };
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let ctx = ui.ctx();
+            let mut walk = Walk { gui: &mut gui, ctx, input: &mut input, items: Vec::new(), hits: Vec::new(), seq: 0, boxes: Vec::new(), global_z: false, abs_offset: [0.0; 2], screen: None, fullscreen_ext: None, cur: Ref::none(), rec: Vec::new(), replaying: 0, table_cells: HashMap::new() };
+            walk.children(page, rect, Down { aff: Aff::ID, clip: rect, alpha: 1.0, tint: [1.0; 3], scale: 1.0, z: 0, turn: 0.0 });
+            let b = |r: Ref| walk.boxes.iter().find(|(k, _)| *k == r).unwrap().1;
+            assert_eq!(b(popup).size, [0.0, 0.0]);
+            assert_eq!(b(inner).size, [0.0, 0.0]);
         });
         out.textures_delta.clear();
     }
