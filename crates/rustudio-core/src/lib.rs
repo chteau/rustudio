@@ -23,6 +23,7 @@ macro_rules! ukey {
 pub use rbx_dom_weak as __rbx;
 
 pub mod grass_stream;
+pub mod motion_trace;
 pub mod sim_clock;
 pub mod heap;
 pub mod load_trace;
@@ -37,6 +38,7 @@ pub mod profiler;
 pub mod collision_groups;
 pub mod crash;
 pub mod devices;
+pub mod client_flags;
 pub mod diagnostics;
 pub mod default_scripts;
 pub mod core_scripts;

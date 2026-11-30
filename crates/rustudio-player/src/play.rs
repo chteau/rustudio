@@ -47,8 +47,9 @@ mod npc;
 /// The player's character (refs are server-side).
 pub struct Character {
     pub model: Ref,
-    /// Accessories the rig's attachments were last worked out for (unused:
-    /// the Npcs journal reader redoes them, play_npc.rs `npc_journal`).
+    /// How many instances the character model held when the rig's attached
+    /// parts were last worked out (play_humanoid.rs `ensure_hum_body`; MAX:
+    /// not yet).
     pub accessories_seen: usize,
     /// Humanoid.FloorMaterial as last written (Enum.Material value).
     pub floor_material: u32,
@@ -3289,11 +3290,26 @@ impl Game {
         let result = self.play.as_mut().expect("playing").physics.finish_frame(
             &mut self.doc, pending.ready.expect("joined physics frame"),
         );
+        self.trace_step_motion();
         let phase = self.finish_server_phase(pending.input, result);
         if let Some(s) = self.play.as_mut() {
             s.server_phase = Some((phase, pending.deferred_dt));
         }
         self.shown_front();
+    }
+
+    /// RUSTUDIO_MOTION_TRACE: the world steps a published batch ran and
+    /// where the player's character root ended up (motion_trace.rs `S`).
+    fn trace_step_motion(&self) {
+        if !rustudio_core::motion_trace::on() {
+            return;
+        }
+        static LAST_STEPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let Some(s) = self.play.as_ref() else { return };
+        let ticks = s.physics.steps.saturating_sub(LAST_STEPS.swap(s.physics.steps, std::sync::atomic::Ordering::Relaxed));
+        if let Some(p) = s.character.as_ref().and_then(|c| rustudio_core::motion_trace::root_of(&self.doc, c.model)) {
+            rustudio_core::motion_trace::record('S', format_args!("{:.6} {ticks} {:.4} {:.4} {:.4}", s.time, p.x, p.y, p.z));
+        }
     }
 
     pub(crate) fn step_play(&mut self, dt: f32, host: &mut dyn GameHost, keyboard: &PlayKeyboard, render_in_parallel: bool) -> bool {
@@ -4736,11 +4752,14 @@ fn load_core_scripts(cdoc: &mut Document) -> Result<(rustudio_core::core_scripts
     let path = rustudio_core::core_scripts::patch_path().ok_or_else(|| {
         format!("CoreScripts: no {} in the Studio install", rustudio_core::core_scripts::PATCH)
     })?;
+    // Roblox's served client flags pick the CoreScripts' UI variants
+    // (client_flags.rs).
+    let flags = rustudio_core::client_flags::load();
     let t0 = std::time::Instant::now();
     let (installed, cached) =
         rustudio_core::core_scripts::install_cached(cdoc, &path).map_err(|e| format!("CoreScripts: {e}"))?;
     let note = format!(
-        "CoreScripts: {} modules and {} CoreScripts from {} ({} ms, {})",
+        "CoreScripts: {} modules and {} CoreScripts from {} ({} ms, {}); {flags}",
         installed.modules.len(),
         installed.scripts.len(),
         path.display(),
