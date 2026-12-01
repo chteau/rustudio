@@ -2220,8 +2220,10 @@ impl Game {
         let sync_all = self.fixed_dt.is_some() || std::env::var_os("RUSTUDIO_GRASS_SYNC").is_some();
         let budget = if sync_all { pending.len() } else { 2 };
         let remaining = pending.len() > budget;
-        for (_, k) in pending.into_iter().take(budget) {
-            let blades = rustudio_core::terrain::grass_geometry_density(voxels, k, length, density);
+        // (made on several threads: one chunk takes ~18 ms on one core)
+        let keys: Vec<[i32; 3]> = pending.into_iter().take(budget).map(|(_, k)| k).collect();
+        let made = rustudio_core::terrain::grass_geometry_many(voxels, &keys, length, density);
+        for (k, blades) in keys.into_iter().zip(made) {
             renderer.set_terrain_grass_geometry(&device, k, blades);
             self.terrain_grass_built.insert(k);
         }
