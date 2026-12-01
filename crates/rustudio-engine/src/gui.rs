@@ -674,6 +674,13 @@ fn udim(d: &Document, r: Ref, name: &str) -> [f32; 2] {
     }
 }
 
+/// A UISizeConstraint bound times the UIScale above it. MaxSize defaults to
+/// infinity, and infinity × a UIScale of 0 (a GUI tweened in from nothing)
+/// is NaN, which `f32::clamp` panics on: an infinite bound stays infinite.
+pub(crate) fn constraint_bound(bound: f32, scale: f32) -> f32 {
+    if bound.is_infinite() { bound } else { bound * scale }
+}
+
 fn vec2(d: &Document, r: Ref, name: &str, default: [f32; 2]) -> [f32; 2] {
     match d.prop(r, name) {
         Some(Variant::Vector2(v)) => [v.x, v.y],

@@ -4458,10 +4458,10 @@ pub(crate) fn abs_now(w: &mut World, r: Ref) -> AbsBox {
             };
             let (mn, mx) = (v("MinSize", 0.0), v("MaxSize", f32::INFINITY));
             if mn[0] <= mx[0] {
-                size[0] = size[0].clamp(mn[0] * scale, mx[0] * scale);
+                size[0] = size[0].clamp(crate::gui::constraint_bound(mn[0], scale), crate::gui::constraint_bound(mx[0], scale));
             }
             if mn[1] <= mx[1] {
-                size[1] = size[1].clamp(mn[1] * scale, mx[1] * scale);
+                size[1] = size[1].clamp(crate::gui::constraint_bound(mn[1], scale), crate::gui::constraint_bound(mx[1], scale));
             }
         }
         if let Some(c) = child_of(x, "UIAspectRatioConstraint") {
@@ -7964,6 +7964,27 @@ mod tests {
         assert_eq!(frame(true, "iphone_14"), "PreferredInput=Enum.PreferredInput.KeyboardAndMouse");
         assert_eq!(frame(false, "iphone_14"), "PreferredInput=Enum.PreferredInput.Touch");
         assert_eq!(frame(false, "ipad_10th_generation"), "MouseEnabled=false KeyboardEnabled=false");
+    }
+
+    /// Issue #43: a script reading AbsoluteSize under a UIScale of 0 with a
+    /// UISizeConstraint at its default (infinite) MaxSize panicked in `clamp`.
+    #[test]
+    fn absolute_size_under_zero_uiscale() {
+        let rt = Runtime::new().unwrap();
+        let mut w = World::new(Document::new_place(), RunMode::Play);
+        w.side = crate::runtime::Side::Client;
+        rt.enter(w);
+        rt.bind_globals().unwrap();
+        rt.lua.load(r#"
+            local screen = Instance.new("ScreenGui", workspace)
+            local popup = Instance.new("Frame", screen)
+            popup.Size = UDim2.fromOffset(100, 60)
+            Instance.new("UIScale", popup).Scale = 0
+            local inner = Instance.new("Frame", popup)
+            inner.Size = UDim2.fromOffset(80, 40)
+            Instance.new("UISizeConstraint", inner).MinSize = Vector2.new(10, 10)
+            assert(inner.AbsoluteSize == Vector2.zero, tostring(inner.AbsoluteSize))
+        "#).exec().unwrap();
     }
 
     #[test]
