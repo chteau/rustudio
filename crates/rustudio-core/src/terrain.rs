@@ -1630,23 +1630,35 @@ pub fn chunk_triangles(v: &Voxels, key: [i32; 3], cube: &dyn Fn(u8) -> bool) -> 
 /// took 8 s on one low-end laptop core). Each chunk's mesh depends only on the
 /// voxels, so the meshes are the same as one at a time.
 pub fn chunk_triangles_many(v: &Voxels, keys: &[[i32; 3]], cube: &(dyn Fn(u8) -> bool + Sync)) -> Vec<Vec<TerrainVertex>> {
+    per_chunk(keys, |key| chunk_triangles(v, key, cube))
+}
+
+/// `grass_geometry_density` for each of `keys`, in that order, on up to
+/// eight threads like `chunk_triangles_many` (one chunk's blades take about
+/// 18 ms on one core).
+pub fn grass_geometry_many(v: &Voxels, keys: &[[i32; 3]], length: f32, density: f32) -> Vec<GrassGeometry> {
+    per_chunk(keys, |key| grass_geometry_density(v, key, length, density))
+}
+
+/// `make` for each of `keys`, in that order, on up to eight threads.
+fn per_chunk<T: Send>(keys: &[[i32; 3]], make: impl Fn([i32; 3]) -> T + Sync) -> Vec<T> {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8).min(keys.len());
     if threads <= 1 {
-        return keys.iter().map(|k| chunk_triangles(v, *k, cube)).collect();
+        return keys.iter().map(|k| make(*k)).collect();
     }
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let mut out: Vec<Vec<TerrainVertex>> = Vec::new();
-    out.resize_with(keys.len(), Vec::new);
+    let mut out: Vec<Option<T>> = Vec::new();
+    out.resize_with(keys.len(), || None);
     std::thread::scope(|scope| {
         let handles: Vec<_> = (0..threads)
             .map(|_| {
-                let next = &next;
+                let (next, make) = (&next, &make);
                 scope.spawn(move || {
                     let mut done = Vec::new();
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(key) = keys.get(i) else { break };
-                        done.push((i, chunk_triangles(v, *key, cube)));
+                        done.push((i, make(*key)));
                     }
                     done
                 })
@@ -1655,15 +1667,15 @@ pub fn chunk_triangles_many(v: &Voxels, keys: &[[i32; 3]], cube: &(dyn Fn(u8) ->
         for h in handles {
             match h.join() {
                 Ok(done) => {
-                    for (i, verts) in done {
-                        out[i] = verts;
+                    for (i, item) in done {
+                        out[i] = Some(item);
                     }
                 }
                 Err(e) => std::panic::resume_unwind(e),
             }
         }
     });
-    out
+    out.into_iter().map(|item| item.expect("every key is made")).collect()
 }
 
 fn chunk_triangles_impl(v: &Voxels, key: [i32; 3], cube: &dyn Fn(u8) -> bool, grass_domains: bool) -> Vec<TerrainVertex> {
